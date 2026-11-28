@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -68,7 +68,7 @@ namespace SilverDock {
             if(localIndex>=localFiles.Count)localIndex=localFiles.Count-1;
             if(localFolderStatus!=null){
                 int count=localFiles.Count;
-                localFolderStatus.Text=String.IsNullOrWhiteSpace(folder)?"还没有选择本地音乐文件夹（建议 E:\\Music）":folder+"　共 "+count+" 首";
+                localFolderStatus.Text=String.IsNullOrWhiteSpace(folder)?"还没有选择本地音乐文件夹":folder+"　共 "+count+" 首";
             }
         }
         void LocalPlay(int index,bool retry=false,double resumePosition=0,bool playImmediately=true){

@@ -2,7 +2,7 @@
 // One request per child process. No listening port; credentials travel only via stdin.
 const fs = require('fs');
 const path = require('path');
-const temp = path.resolve(__dirname, '../../Data/音乐临时');
+const temp = path.join(process.env.LOCALAPPDATA || require('os').tmpdir(), 'SilverDock-Music', 'Data', '音乐临时');
 fs.mkdirSync(temp, {recursive:true});
 process.env.TEMP = temp; process.env.TMP = temp;
 for (const key of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy']) delete process.env[key];

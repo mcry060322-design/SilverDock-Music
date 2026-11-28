@@ -10,7 +10,7 @@ namespace SilverDock {
         static string CachePath(Uri url,string id){
             if(String.IsNullOrEmpty(id)||!id.All(Char.IsDigit))throw new Exception("歌曲编号无效");
             string extension=Path.GetExtension(url.AbsolutePath);if(extension!=".m4a"&&extension!=".flac")extension=".mp3";
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Data","MusicCache",id+extension);
+            return Path.Combine(MusicPaths.Data,"MusicCache",id+extension);
         }
         public static string Find(Uri url,string id){
             var file=new FileInfo(CachePath(url,id));

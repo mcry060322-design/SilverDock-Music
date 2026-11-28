@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -16,7 +16,7 @@ using System.Windows.Threading;
 namespace SilverDock {
     static class MusicBridge {
         static string Home {get{return AppDomain.CurrentDomain.BaseDirectory;}}
-        static string TokenPath {get{return Path.Combine(Home,"Data","netease-auth.bin");}}
+        static string TokenPath {get{return Path.Combine(MusicPaths.Data,"netease-auth.bin");}}
         public static bool Connected {get{return File.Exists(TokenPath);}}
         public static string Cookie(){try{return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(TokenPath),null,DataProtectionScope.CurrentUser));}catch{return "";}}
         public static void Save(string cookie){if(String.IsNullOrWhiteSpace(cookie))throw new Exception("没有收到有效的登录授权");Directory.CreateDirectory(Path.GetDirectoryName(TokenPath));File.WriteAllBytes(TokenPath,ProtectedData.Protect(Encoding.UTF8.GetBytes(cookie),null,DataProtectionScope.CurrentUser));}
@@ -181,7 +181,7 @@ namespace SilverDock {
             SetMusicStatus("音乐线路未响应，正在尝试另一首…");
             Dispatcher.BeginInvoke(new Action(delegate {if(CurrentDirectRequest(generation))StartDirectTrack(null,true);}));
         }
-        void SetMusicStatus(string value){if(musicConnectionStatus!=null)musicConnectionStatus.Text=value;try{File.WriteAllText(Path.Combine(home,"Data","music-connection-status.txt"),value);}catch{}}
+        void SetMusicStatus(string value){if(musicConnectionStatus!=null)musicConnectionStatus.Text=value;try{File.WriteAllText(Path.Combine(MusicPaths.Data,"music-connection-status.txt"),value);}catch{}}
         void AddDirectMusicSettings(Panel panel){
             panel.Children.Add(new Separator {Margin=new Thickness(0,12,0,10)});
             panel.Children.Add(new TextBlock {Text="网易云播放来源",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,8)});
@@ -197,7 +197,7 @@ namespace SilverDock {
             var checkNetwork=new Button {Content="检查国内直连",Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,10,0,0)};
             checkNetwork.Click+=async delegate {
                 checkNetwork.IsEnabled=false;SetMusicStatus("正在检查天气、歌词和音乐直连…");
-                string folder=Path.Combine(home,"Data","NetworkCheck");
+                string folder=Path.Combine(MusicPaths.Data,"NetworkCheck");
                 try{int result=await Task.Run(async delegate{return await NetworkChecks.Run(folder);});string report=File.ReadAllText(Path.Combine(folder,"direct-network.txt"));SetMusicStatus(result==0?"直连检查通过":"直连检查未通过，详细原因见检查结果");MessageBox.Show(report,"国内直连检查");}
                 catch(Exception ex){SetMusicStatus(ex.Message);}finally{checkNetwork.IsEnabled=true;}
             };panel.Children.Add(checkNetwork);
@@ -207,7 +207,7 @@ namespace SilverDock {
         }
         async void ConnectMusicAccount(){
             if(musicLoginWindow!=null){musicLoginWindow.Activate();return;}
-            var window=new Window {Title="连接网易云",Width=370,Height=440,Owner=settingsWindow,Topmost=true,WindowStartupLocation=WindowStartupLocation.CenterScreen,
+            var window=new Window {Title="连接网易云",Width=370,Height=440,Owner=widgetSettings,Topmost=true,WindowStartupLocation=WindowStartupLocation.CenterScreen,
                 FontFamily=FontFamily,Background=Brush("#F7F9FC"),ResizeMode=ResizeMode.NoResize};musicLoginWindow=window;
             var root=new StackPanel {Margin=new Thickness(24)};window.Content=root;
             root.Children.Add(new TextBlock {Text="用网易云音乐 App 扫码",FontSize=19,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Center});
@@ -238,7 +238,7 @@ namespace SilverDock {
         }
         async void StartDirectTrack(string id,bool addToHistory){
             if(directBusy || WidgetClosing)return;
-            if(!MusicBridge.Connected){ShowSettingsCore(true);SetMusicStatus("请先扫码连接网易云账号");return;}
+            if(!MusicBridge.Connected){ShowWidgetSettings();SetMusicStatus("请先扫码连接网易云账号");return;}
             directBusy=true;SetTransport(false,false,false);SetTimeline(false,0,0,"正在加载歌曲");
             int generation=++directGeneration;
             SetMusicStatus(directId.Length==0?"正在连接首曲…":"正在切歌…");ShowDirectLoading();
@@ -293,7 +293,7 @@ namespace SilverDock {
                 RetryDirectPlayback(generation);
         }
         void DirectCommand(string command){
-            if(!MusicBridge.Connected){ShowSettingsCore(true);SetMusicStatus("请先扫码连接网易云账号");return;}
+            if(!MusicBridge.Connected){ShowWidgetSettings();SetMusicStatus("请先扫码连接网易云账号");return;}
             if(command=="next"){StartDirectTrack(null,true);return;}
             if(command=="previous"){if(directHistoryIndex>0)StartDirectTrack(directHistory[directHistoryIndex-1],false);else StartDirectTrack(null,true);return;}
             if(!directStarted){StartDirectTrack(null,true);return;}
@@ -306,7 +306,7 @@ namespace SilverDock {
             lyricPlaying=directPlaying;
             mediaSession=null;musicBackend=MusicBridge.Connected?"direct":"authorization-required";
             SetTransport(directHistoryIndex>0,MusicBridge.Connected,MusicBridge.Connected);
-            SetMusicToolTip(playButton,MusicBridge.Connected?"播放 / 暂停":"请在启动栏设置中扫码连接网易云");
+            SetMusicToolTip(playButton,MusicBridge.Connected?"播放 / 暂停":"请在音乐设置中扫码连接网易云");
             if(directPlayer==null || !directStarted){SetTimeline(false,0,0,"扫码直连后，歌曲载入完成即可调整进度");return;}
             SetPlayMark(directPlaying?"pause":"play");
             double total=directPlayer.NaturalDuration.HasTimeSpan?directPlayer.NaturalDuration.TimeSpan.TotalSeconds:0;

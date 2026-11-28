@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -85,7 +85,7 @@ namespace SilverDock {
             var songTheme=BuildSongThemeMenu();
             menu.Items.Add(songTheme);
             var themeSettings=new MenuItem {Header="音乐皮肤和律动设置"};
-            themeSettings.Click+=delegate{ShowSettingsCore(true);};menu.Items.Add(themeSettings);
+            themeSettings.Click+=delegate{ShowWidgetSettings();};menu.Items.Add(themeSettings);
             var move=new MenuItem {Header="移动组件"};
             move.Click+=delegate {Dispatcher.BeginInvoke(new Action(musicWidget.BeginQuickMove));};
             menu.Items.Add(move);
@@ -122,7 +122,7 @@ namespace SilverDock {
                 bool animate=lyricPlaying&&config.Widgets.AnimateMusicTheme&&SystemParameters.ClientAreaAnimation;
                 UpdateMusicMotion(bands,animate&&musicWidget.IsVisible,peak);
                 if(musicWidget.IsVisible)UpdateLyricFlow();
-                if(DateTime.UtcNow>=nextDiagnostic){nextDiagnostic=DateTime.UtcNow.AddSeconds(2);try{System.IO.File.WriteAllText(System.IO.Path.Combine(home,"Data","audio-rhythm-state.txt"),"source=player-session sessions="+meter.SessionCount+" peak="+peak.ToString("F4",System.Globalization.CultureInfo.InvariantCulture)+" playing="+lyricPlaying+" spectrumMax="+System.Linq.Enumerable.Max(bands).ToString("F3",System.Globalization.CultureInfo.InvariantCulture)+" spectrumError="+spectrum.Error+" error="+meter.LastError);}catch{}}
+                if(DateTime.UtcNow>=nextDiagnostic){nextDiagnostic=DateTime.UtcNow.AddSeconds(2);try{System.IO.File.WriteAllText(System.IO.Path.Combine(MusicPaths.Data,"audio-rhythm-state.txt"),"source=player-session sessions="+meter.SessionCount+" peak="+peak.ToString("F4",System.Globalization.CultureInfo.InvariantCulture)+" playing="+lyricPlaying+" spectrumMax="+System.Linq.Enumerable.Max(bands).ToString("F3",System.Globalization.CultureInfo.InvariantCulture)+" spectrumError="+spectrum.Error+" error="+meter.LastError);}catch{}}
             };
             musicWidget.Closed+=delegate {timer.Stop();meter.Dispose();spectrum.Dispose();};timer.Start();
         }

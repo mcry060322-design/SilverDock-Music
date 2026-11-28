@@ -1,23 +1,34 @@
 # SilverDock Music
 
-SilverDock 的 Windows 桌面音乐组件源码。组件用 C# 和 WPF 绘制播放器，显示当前歌曲、播放进度、同步歌词和音频可视化，支持本地音乐与网易云音乐。
+适用于 Windows 10（1809 及以上）和 Windows 11 的 64 位桌面音乐组件，提供播放器、同步歌词、主题和音频律动。
 
-## 从哪里读起
+## 下载和启动
 
-| 功能 | 源文件 |
-| --- | --- |
-| 播放器布局、播放控制、LRC 歌词解析 | [MusicWidget.cs](源码/MusicWidget.cs) |
-| 歌词面板与播放时钟 | [MusicLyricPanel.cs](源码/MusicLyricPanel.cs)、[LyricPlaybackClock.cs](源码/LyricPlaybackClock.cs) |
-| 本地曲库与网易云直连播放 | [LocalMusic.cs](源码/LocalMusic.cs)、[DirectMusic.cs](源码/DirectMusic.cs) |
-| 网易云服务与客户端交互 | [服务/网易云](服务/网易云/) |
-| 频谱与音量控制 | [AudioSpectrum.cs](源码/AudioSpectrum.cs)、[MusicVolume.cs](源码/MusicVolume.cs) |
+1. 到 [最新版本](https://github.com/mcry060322-design/SilverDock-Music/releases/latest) 的 **Assets** 区域，下载 **SilverDock-Music-win-x64.zip**。
+2. 将压缩包完整解压到一个文件夹，双击 **SilverDock-Music.exe**。包内已附网易云服务所需的 Node.js 和依赖。系统需启用 .NET Framework 4.8 或更高版本。
+3. 首次启动会打开音乐设置。想先试本地播放，可以将播放来源切换到「本地音乐文件夹」，选择存有 MP3 或 WAV 的文件夹，关闭设置后点击播放。同目录的同名 LRC 文件会用作同步歌词。
 
-## 集成说明
+## 使用
 
-本仓库发布的是从 SilverDock 拆出的音乐模块。多个源文件共同实现宿主的部分类 DockWindow，依赖宿主提供的窗口、设置存储、桌面挂载逻辑及资源。仓库尚不能独立编译为可直接运行的播放器。
+- **客户端播放**：选择网易云客户端作为来源，打开已安装的网易云音乐并播放歌曲。进度与歌词可用性取决于客户端提供的信息。
+- **每日推荐和喜欢的音乐**：在音乐设置中扫码连接自己的网易云账号，再选择相应来源。实际播放取决于账号曲库、地区和网络。
+- **调整外观或位置**：右击音乐组件上方的网易云图标可以选择主题或移动组件。系统托盘菜单提供音乐设置、恢复位置和退出。
+- **设置和缓存**：保存在当前 Windows 用户的 %LOCALAPPDATA%\SilverDock-Music\Data 中。更新时先从托盘退出，再解压新版。登录凭据由 Windows 当前用户加密保存。
 
-网易云服务使用 Node.js。在「服务/网易云」目录运行 npm ci，可按锁文件安装依赖。桌面端还使用 Windows 媒体接口以及 NAudio；集成时需提供相应引用。
+## 从源码构建
 
-## 许可证
+在 Windows x64、.NET Framework 4.8 环境下打开 PowerShell，执行：
 
-原创源码采用 [MIT 许可证](LICENSE)。第三方依赖各自遵循其原有许可证。
+    .\build.ps1
+
+编译结果位于 dist/SilverDock-Music。制作完整下载包还需要 npm 和网络，执行：
+
+    .\package.ps1
+
+编译脚本会获取固定版本的 Windows SDK 元数据和 NAudio；打包脚本会校验 Windows x64 Node.js 运行时并按 npm 锁文件安装生产依赖。
+
+## 源码入口
+
+[独立窗口与托盘](源码/Standalone.cs) · [播放控件](源码/MusicWidget.cs) · [本地播放](源码/LocalMusic.cs) · [同步歌词](源码/MusicLyricPanel.cs) · [网易云服务](服务/网易云/)
+
+原创代码采用 [MIT 许可证](LICENSE)。NAudio 1.10.0、Node.js 及 npm 依赖遵循各自许可证，二进制发行包保留相关声明。

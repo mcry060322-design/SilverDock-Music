@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -94,7 +94,7 @@ namespace SilverDock {
             BuildLyricPanel();
             BindMusicMotion();
             ShowMusicTheme(MusicTheme.Find(config.Widgets.MusicTheme)??MusicTheme.Default);
-            SetTimeline(false,0,0,"等待真实播放进度；客户端未提供进度时，请在启动栏设置中扫码直连");
+            SetTimeline(false,0,0,"等待真实播放进度；客户端未提供进度时，请在音乐设置中扫码直连");
             UpdateMusicSpacing();
             musicWidget.KeepVisible();
         }
@@ -198,11 +198,11 @@ namespace SilverDock {
             musicBackend=running?"client-shortcuts":"idle";SetPlayMark("toggle");SetTransport(running,running,running);
             SetMusicToolTip(playButton,running?"播放 / 暂停网易云（Ctrl+Alt+P）":"请先点击网易云图标启动客户端");
             SetMusicToolTip(previousButton,"上一首（Ctrl+Alt+←）");SetMusicToolTip(nextButton,"下一首（Ctrl+Alt+→）");
-            SetTimeline(false,0,0,"当前网易云未开放进度接口。启动栏设置 → 桌面组件 → 扫码连接网易云后，可调整进度并同步歌词。");
+            SetTimeline(false,0,0,"当前网易云未开放进度接口。音乐设置 → 扫码连接网易云后，可调整进度并同步歌词。");
         }
         void WriteMusicState(){try{
             string state="backend="+musicBackend+" skin="+(displayedMusicTheme==null?"":displayedMusicTheme.Key)+" previous="+previousButton.IsEnabled+" toggle="+playButton.IsEnabled+" next="+nextButton.IsEnabled+" canSeek="+canSeek+" duration="+seek.Maximum+" title="+trackName+" artist="+artistName+" lyricLines="+lyrics.Count+" lyricIndex="+shownLyricIndex+" position5s="+(5*Math.Floor(lyricPosition/5))+" playing="+lyricPlaying+" lyricVisible="+(!String.IsNullOrWhiteSpace(lyricCurrent.Text))+" lastCommand="+lastMusicCommand;
-            if(state==lastMusicState)return;lastMusicState=state;File.WriteAllText(Path.Combine(home,"Data","music-control-state.txt"),state);
+            if(state==lastMusicState)return;lastMusicState=state;File.WriteAllText(Path.Combine(MusicPaths.Data,"music-control-state.txt"),state);
         }catch{}}
         void OpenNetEase(){try{if(config.Widgets.ClientLyricsLink&&ClientMusicLink.Launch(config.Widgets.ClientLyricsExecutable))return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe","shell:AppsFolder\\1F8B0F94.122165AE053F_j2p0p5q0044a6!CLOUDMUSIC"){UseShellExecute=true});}catch(Exception ex){MessageBox.Show("网易云暂时无法打开："+ex.Message,"SilverDock");}}
         async void InitMedia(){try{mediaManager=await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();}catch{}}
@@ -274,7 +274,7 @@ namespace SilverDock {
                 else {SetMusicStatus("已控制网易云客户端");await Task.Delay(220);}
             }catch(Exception ex){SetMusicStatus("音乐控制失败："+ex.Message);}finally{commandBusy=false;nextProperties=DateTime.MinValue;UpdateMusic();}
         }
-        string LyricCache(string key){using(var sha=SHA256.Create()){string name=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-","");return Path.Combine(home,"Data","Lyrics",name+".lrc");}}
+        string LyricCache(string key){using(var sha=SHA256.Create()){string name=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-","");return Path.Combine(MusicPaths.Data,"Lyrics",name+".lrc");}}
         void ImportLyrics(){
             var dialog=new Microsoft.Win32.OpenFileDialog {Title="导入当前歌曲的 LRC 歌词",Filter="LRC 歌词|*.lrc"};
             if(dialog.ShowDialog(musicWidget)!=true)return;
