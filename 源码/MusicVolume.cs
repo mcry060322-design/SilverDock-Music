@@ -41,19 +41,81 @@ namespace SilverDock {
         }
     }
     public partial class DockWindow {
-        void AddVolumeControl() {
-            Action refresh=delegate {
-                double value;bool mute;bool available=DesktopVolume.Access(null,out value,out mute);
-                if(musicOrbit!=null){
-                    musicOrbit.Fraction=mute?0:value;musicOrbit.CanSeek=available;
-                    SetMusicToolTip(musicOrbit,available?"系统音量 · "+(mute?"静音":Math.Round(value*100)+"%")+"（点击或拖动半圆调节）":"未找到声音输出设备");
-                    musicOrbit.InvalidateVisual();
-                }
+        bool musicVolumeChanged;
+        bool CanAdjustMusicVolume {
+            get{
+                string source=config.Widgets.MusicSource;
+                return source=="local" || source=="liked" || source=="recommend";
+            }
+        }
+        bool UsesMusicVolume {get{return CanAdjustMusicVolume && config.Widgets.MusicOnlyVolume;}}
+
+        void AddVolumeTargetMenu(ContextMenu menu) {
+            var target=new MenuItem {Header="半圆音量调节对象"};
+            var music=new MenuItem {Header="仅调音乐音量",IsCheckable=true};
+            var system=new MenuItem {Header="系统音量",IsCheckable=true};
+            target.Items.Add(music);
+            target.Items.Add(system);
+            menu.Items.Add(target);
+            music.Click+=delegate {SelectVolumeTarget(true);};
+            system.Click+=delegate {SelectVolumeTarget(false);};
+            menu.Opened+=delegate {
+                music.IsEnabled=CanAdjustMusicVolume;
+                music.IsChecked=UsesMusicVolume;
+                system.IsChecked=!UsesMusicVolume;
+                target.Header=CanAdjustMusicVolume?"半圆音量调节对象":"半圆音量调节对象（网易云客户端）";
             };
-            refreshMusicVolume=refresh;
+        }
+        void SelectVolumeTarget(bool musicOnly) {
+            if(!CanAdjustMusicVolume || config.Widgets.MusicOnlyVolume==musicOnly)return;
+            config.Widgets.MusicOnlyVolume=musicOnly;
+            Save();
+            RefreshOrbitVolume();
+        }
+        void SetOrbitVolume(double value) {
+            if(Double.IsNaN(value)||Double.IsInfinity(value))return;
+            if(UsesMusicVolume) {
+                var settings=config.Widgets;
+                double gain=Math.Round(Math.Max(0,Math.Min(1,value))*100)/100;
+                if(settings.MusicVolume!=gain){
+                    settings.MusicVolume=gain;
+                    if(directPlayer!=null)directPlayer.Volume=gain;
+                    if(localPlayer!=null)localPlayer.Volume=gain;
+                    musicVolumeChanged=true;
+                    if(musicOrbit==null||!musicOrbit.IsMouseCaptured)SaveMusicVolumeIfChanged();
+                }
+            }else{
+                double actual;bool muted;
+                DesktopVolume.Access(value,out actual,out muted);
+            }
+            RefreshOrbitVolume();
+        }
+        void SaveMusicVolumeIfChanged() {
+            if(!musicVolumeChanged)return;
+            Save();
+            musicVolumeChanged=false;
+        }
+        void RefreshOrbitVolume() {
+            if(musicOrbit==null)return;
+            bool music=UsesMusicVolume;
+            double value=config.Widgets.MusicVolume;
+            bool mute=value==0;
+            bool available=music || DesktopVolume.Access(null,out value,out mute);
+            string target=music?"音乐音量":"系统音量";
+            musicOrbit.Fraction=mute?0:value;
+            musicOrbit.CanSeek=available;
+            SetMusicToolTip(musicOrbit,available?target+" · "+(mute?"静音":Math.Round(value*100)+"%")+"（点击或拖动半圆调节）":"未找到声音输出设备");
+            if(musicLogoButton!=null){
+                System.Windows.Automation.AutomationProperties.SetName(musicLogoButton,"展开或收起"+target);
+                SetMusicToolTip(musicLogoButton,"点击调节"+target+"，右键可选择音量调节对象、皮肤或移动组件");
+            }
+            musicOrbit.InvalidateVisual();
+        }
+        void AddVolumeControl() {
             var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(700)};
-            timer.Tick+=delegate {if(musicWidget.IsVisible)refresh();};
-            musicWidget.Closed+=delegate {timer.Stop();};refresh();timer.Start();
+            timer.Tick+=delegate {if(musicWidget.IsVisible)RefreshOrbitVolume();};
+            musicWidget.Closed+=delegate {timer.Stop();SaveMusicVolumeIfChanged();};
+            RefreshOrbitVolume();timer.Start();
         }
     }
 }

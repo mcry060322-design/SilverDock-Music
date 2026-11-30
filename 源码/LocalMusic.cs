@@ -21,13 +21,12 @@ namespace SilverDock {
         DateTime nextEmptyFolderScan=DateTime.MinValue;
         int localIndex=-1,localFailures;bool localAutoPlayTried;
         bool localStarted,localPlaying,localContinuationChecked;
-        string localLyricKey="";bool localAwaitingId;readonly Dictionary<string,string[]> localMeta=new Dictionary<string,string[]>();
-        DateTime nextLocalLyricAttempt=DateTime.MinValue;
+        bool localAwaitingId;readonly Dictionary<string,string[]> localMeta=new Dictionary<string,string[]>();
         TextBlock localFolderStatus,localVpnStatus;
 
         void OpenLocalMedia(string file,double resumePosition,bool playImmediately){
             StopLocalPlayer();
-            var player=new MediaPlayer {Volume=.7};
+            var player=new MediaPlayer {Volume=config.Widgets.MusicVolume};
             localPlayer=player;
             player.MediaOpened+=delegate{
                 if(localPlayer!=player)return;
@@ -97,7 +96,7 @@ namespace SilverDock {
             string[] cached;
             if(localMeta.TryGetValue(id,out cached)){ApplyLocalMeta(cached[0],cached[1]);localAwaitingId=false;return;}
             string requestedTrack=activeTrack;int generation=lyricGeneration;
-            MusicBridge.Call("meta",new{id=id}).ContinueWith(delegate(Task<Dictionary<string,object>> task){
+            MusicBridge.Call("meta",new{id=id,deferLyrics=config.Widgets.AutoLyrics}).ContinueWith(delegate(Task<Dictionary<string,object>> task){
                 try{
                     if(WidgetClosing||config.Widgets.MusicSource!="local"||activeTrack!=requestedTrack||generation!=lyricGeneration||index!=localIndex)return;
                     localAwaitingId=false;
@@ -114,7 +113,6 @@ namespace SilverDock {
                     var parsed=LrcParser.Parse(lrc);
                     if(parsed.Count>0){
                         lyrics=parsed;lyricCurrent.Text="";lyricNext.Text="";
-                        try{File.WriteAllText(LyricCache("local\n"+title+"\n"+artist),lrc,Encoding.UTF8);}catch{}
                     }
                     if(lyrics.Count==0){double total=0;try{total=Convert.ToDouble(result["duration"]);}catch{}BeginLocalLyrics(index>=0&&index<localFiles.Count?localFiles[index]:"",title,artist,total);}SetMusicStatus("已按歌曲 ID 查到："+title+" - "+artist);
                 }catch{}
@@ -172,10 +170,17 @@ namespace SilverDock {
             double total=localPlayer.NaturalDuration.HasTimeSpan?localPlayer.NaturalDuration.TimeSpan.TotalSeconds:0;
             double position=localPlayer.Position.TotalSeconds;
             SetTimeline(true,total,position,"点击或拖动进度条调整播放位置");
+            if(!localAwaitingId && localIndex>=0 && localIndex<localFiles.Count)
+                BeginLocalLyrics(localFiles[localIndex],trackName,artistName,total);
             ShowTimedLyrics(position);
         }
         List<LyricLine> LoadLocalLyrics(string file){
             try{
+                string yrc=Path.ChangeExtension(file,".yrc");
+                if(File.Exists(yrc)){
+                    var timed=LrcParser.Parse(File.ReadAllText(yrc,Encoding.UTF8));
+                    if(timed.Count>0)return timed;
+                }
                 string lrc=Path.ChangeExtension(file,".lrc");
                 if(!File.Exists(lrc)){
                     string folder=Path.GetDirectoryName(file);
@@ -190,44 +195,11 @@ namespace SilverDock {
             }catch{return new List<LyricLine>();}
         }
         void BeginLocalLyrics(string file,string title,string artist,double duration){
-            try{
-                if(lyrics.Count>0||String.IsNullOrWhiteSpace(title))return;
-                string key="local\n"+title+"\n"+artist;
-                string cached=LyricCache(key);
-                if(File.Exists(cached)){
-                    try{var parsed=LrcParser.Parse(File.ReadAllText(cached,Encoding.UTF8));if(parsed.Count>0){lyrics=parsed;lyricCurrent.Text="";lyricNext.Text="";return;}}catch{}
-                }
-                if(key==localLyricKey && DateTime.UtcNow<nextLocalLyricAttempt)return;
-                localLyricKey=key;
-                if(!config.Widgets.AutoLyrics||String.IsNullOrWhiteSpace(artist)||artist=="本地音乐"){
-                    nextLocalLyricAttempt=DateTime.UtcNow.AddMinutes(10);
-                    SetMusicStatus("这首歌没有本地歌词；把同名 .lrc 放到歌曲旁边即可显示（或者补全歌手标签后自动匹配）");
-                    return;
-                }
-                nextLocalLyricAttempt=DateTime.UtcNow.AddSeconds(45);
-                int generation=lyricGeneration;string searchTitle=title,searchArtist=artist;
-                MusicBridge.Call("lyrics",new{title=searchTitle,artist=searchArtist,duration=duration}).ContinueWith(delegate(Task<Dictionary<string,object>> task){
-                    try{
-                        if(WidgetClosing||generation!=lyricGeneration)return;
-                        if(task.IsFaulted){
-                            SetMusicStatus("本地歌词没匹配上（"+(task.Exception==null?"未知原因":task.Exception.GetBaseException().Message)+"）；把同名 .lrc 放到歌曲旁边最稳");
-                            return;
-                        }
-                        var result=task.Result;
-                        string content=WidgetHttp.Text(result,"lyric");
-                        var parsed=LrcParser.Parse(content);
-                        if(parsed.Count>0){
-                            lyrics=parsed;lyricCurrent.Text="";lyricNext.Text="";
-                            try{Directory.CreateDirectory(Path.GetDirectoryName(cached));File.WriteAllText(cached,content,Encoding.UTF8);}catch{}
-                            SetMusicStatus("已从网易云匹配到歌词："+searchTitle+" - "+searchArtist);
-                        }else if(result.ContainsKey("instrumental")&&(bool)result["instrumental"]){
-                            SetMusicStatus("这首是纯音乐，没有歌词");
-                        }else{
-                            SetMusicStatus("没找到匹配的歌词；把同名 .lrc 放到歌曲旁边即可");
-                        }
-                    }catch{}
-                },TaskScheduler.FromCurrentSynchronizationContext());
-            }catch{}
+            if(String.IsNullOrEmpty(file)||String.IsNullOrWhiteSpace(title))return;
+            if(lyricCacheGeneration==lyricGeneration && lyricCacheComplete)return;
+            string bare=Path.GetFileNameWithoutExtension(file);
+            string id=bare.Length>4 && bare.All(Char.IsDigit)?bare:null;
+            EnsureTrackLyrics(activeTrack,title,artist=="本地音乐"?"":artist,duration,"local\n"+title+"\n"+artist,id);
         }
         static string LocalTitle(string file){
             string tagTitle,tagArtist;ReadTags(file,out tagTitle,out tagArtist);

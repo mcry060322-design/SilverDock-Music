@@ -14,7 +14,7 @@ function Restore-Reference($name, $package, $version) {
 Restore-Reference contracts microsoft.windows.sdk.contracts 10.0.19041.1
 Restore-Reference naudio naudio 1.10.0
 $fx = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$refs = @('System','System.Core','System.Xml','System.Xaml','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.Runtime.WindowsRuntime','System.Security','Microsoft.CSharp') | ForEach-Object { "/r:$fx\$_.dll" }
+$refs = @('System','System.Core','System.Xml','System.Xaml','System.Drawing','System.Windows.Forms','System.Web.Extensions','System.Runtime.WindowsRuntime','System.Security','System.Net.Http','Microsoft.CSharp') | ForEach-Object { "/r:$fx\$_.dll" }
 $refs += @('PresentationFramework','PresentationCore','WindowsBase','UIAutomationTypes','UIAutomationProvider') | ForEach-Object { "/r:$fx\WPF\$_.dll" }
 foreach ($name in 'System.Runtime','System.Threading.Tasks') {
     $dll = Get-ChildItem "$env:WINDIR\Microsoft.NET\assembly\GAC_MSIL\$name" -Recurse -Filter "$name.dll" | Select-Object -First 1

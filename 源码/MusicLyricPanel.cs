@@ -24,6 +24,9 @@ namespace SilverDock {
         FormattedText lyricFlowLayout;
         int[] lyricFlowElements;
         string fittedLyric, lastLyric;
+        LyricPages lyricPages;
+        bool lyricPagesDirty;
+        double pageFontSize=19.5;
         readonly LyricPlaybackClock lyricTiming=new LyricPlaybackClock();
         double lyricFlowFraction=double.NaN;
         int flowClipElement=-1;
@@ -97,6 +100,7 @@ namespace SilverDock {
                 else motif.Mark(dc,new Point(59,4.5),9);
             }
             var image=new DrawingImage(drawing);image.Freeze();lyricDivider.Source=image;
+            lyricPagesDirty=true;
             fittedLyric=null;
             UpdateLyricPanel();
             UpdateLyricFlow();
@@ -148,19 +152,9 @@ namespace SilverDock {
             lyricFlowLayout=null;
             if(!visible)return;
 
-            var face=new Typeface(lyricCurrent.FontFamily,lyricCurrent.FontStyle,lyricCurrent.FontWeight,lyricCurrent.FontStretch);
-            var layout=new FormattedText(line,CultureInfo.CurrentUICulture,lyricCurrent.FlowDirection,face,19.5,
-                Brushes.White,VisualTreeHelper.GetDpi(lyricCurrent).PixelsPerDip) {
-                MaxTextWidth=lyricCurrent.Width,LineHeight=lyricCurrent.LineHeight,TextAlignment=lyricCurrent.TextAlignment
-            };
-            double size=19.5;
-            while(layout.Height>lyricCurrent.MaxHeight+.5&&size>15) {
-                size-=1.5;
-                layout.SetFontSize(size);
-            }
-            lyricCurrent.FontSize=lyricAccent.FontSize=size;
+            var layout=LyricPages.Layout(lyricCurrent,line,pageFontSize,VisualTreeHelper.GetDpi(lyricCurrent).PixelsPerDip);
+            lyricCurrent.FontSize=lyricAccent.FontSize=pageFontSize;
             layout.MaxTextHeight=lyricCurrent.MaxHeight;
-            layout.Trimming=TextTrimming.CharacterEllipsis;
             lyricFlowLayout=layout;
             lyricFlowElements=StringInfo.ParseCombiningCharacters(line);
         }
@@ -176,25 +170,49 @@ namespace SilverDock {
                 ApplyLyricFlow(0);
                 return;
             }
-            double playback=lyricTiming.PositionAt(lyricClock.Elapsed.TotalSeconds)+config.Widgets.LyricOffset;
+            double playback;
+            if(musicBackend=="direct" && directStarted && directPlayer!=null)
+                playback=directPlayer.Position.TotalSeconds;
+            else if(musicBackend=="local" && localStarted && localPlayer!=null)
+                playback=localPlayer.Position.TotalSeconds;
+            else
+                playback=lyricTiming.PositionAt(lyricClock.Elapsed.TotalSeconds);
+            playback+=config.Widgets.LyricOffset;
             int index=LrcParser.Index(lyrics,playback);
-            string current=index>=0?lyrics[index].Text:"";
-            string next=index+1<lyrics.Count?lyrics[index+1].Text:"";
-            if(shownLyricIndex!=index||lyricCurrent.Text!=current||lyricNext.Text!=next) {
+            var line=index>=0 && !String.IsNullOrWhiteSpace(lyrics[index].Text)?lyrics[index]:null;
+            double dpi=VisualTreeHelper.GetDpi(lyricCurrent).PixelsPerDip;
+            if (lyricPagesDirty || line!=(lyricPages==null?null:lyricPages.Line) || (lyricPages!=null && lyricPages.PixelsPerDip!=dpi)) {
+                lyricPagesDirty=false;
+                lyricPages=line==null?null:new LyricPages(line,lyricCurrent,dpi);
+                pageFontSize=lyricPages==null?19.5:lyricPages.FontSize;
+                fittedLyric=null;
+                bool overflow=lyricPages!=null && lyricPages.Pages.Count>1;
+                lyricPanel.IsHitTestVisible=overflow;
+                lyricPanel.Background=overflow?Brushes.Transparent:null;
+                lyricPanel.ToolTip=overflow?new TextBlock { Text=line.Text, MaxWidth=400, TextWrapping=TextWrapping.Wrap }:null;
+                System.Windows.Automation.AutomationProperties.SetHelpText(lyricPanel,overflow?line.Text:"");
+            }
+            int pageIndex=lyricPages==null?0:lyricPages.At(playback);
+            var page=lyricPages==null?null:lyricPages.Pages[pageIndex];
+            string current=page==null?"":page.Text;
+            string next=lyricPages!=null && pageIndex+1<lyricPages.Pages.Count?lyricPages.Pages[pageIndex+1].Text:
+                (index+1<lyrics.Count?lyrics[index+1].Text:"");
+            if(shownLyricIndex!=index||lyricCurrent.Text!=current||lyricNext.Text!=next||fittedLyric!=current) {
                 shownLyricIndex=index;
                 lyricCurrent.Text=current;
                 lyricNext.Text=next;
                 UpdateLyricPanel();
             }
-            if(index<0||lyricFlowLayout==null||!LyricAnimationEnabled) {
+            if(index<0||lyricFlowLayout==null) {
                 ApplyLyricFlow(0);
                 return;
             }
-            double start=lyrics[index].Seconds;
-            double end=index+1<lyrics.Count?lyrics[index+1].Seconds:
-                (seek.Maximum>start?seek.Maximum:start+4);
-            double progress=(playback-start)/Math.Max(.16,end-start);
-            ApplyLyricFlow(Math.Max(0,Math.Min(1,progress)));
+            double progress=1;
+            if (line!=null && line.HasWordTiming && LyricAnimationEnabled) {
+                double cursor=line.HighlightAt(playback)*line.ElementCount;
+                progress=Math.Max(0,Math.Min(1,(cursor-page.First)/page.Count));
+            }
+            ApplyLyricFlow(progress);
         }
 
         void ApplyLyricFlow(double progress) {

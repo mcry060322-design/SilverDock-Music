@@ -13,6 +13,46 @@ require('node:dns').setDefaultResultOrder('ipv4first');
 require('NeteaseCloudMusicApi/util/config.json').APP_CONF.eapiDomain = 'https://interface3.music.163.com';
 const api = require('NeteaseCloudMusicApi');
 
+function validWordLyrics(text) {
+  if(typeof text!=='string')return false;
+  let timedWords=0;
+  for(const row of text.split(/\r?\n/)) {
+    if(!row.trim()||row.trimStart().startsWith('{'))continue;
+    const line=/^\s*\[(\d+),(\d+)\](.*)$/.exec(row);
+    if(!line||!/^\(\d+,\d+,\d+\)/.test(line[3]))return false;
+    let previous=Number(line[1]);
+    for(const token of line[3].matchAll(/\((\d+),(\d+),(\d+)\)([\s\S]*?)(?=\(\d+,\d+,\d+\)|$)/g)) {
+      const start=Number(token[1]),duration=Number(token[2]);
+      if(!Number.isSafeInteger(start+duration)||start<previous||/\(\s*-?\d+\s*,/.test(token[4]))return false;
+      if(duration>0&&token[4].trim())timedWords++;
+      previous=start;
+    }
+  }
+  return timedWords>0;
+}
+
+function decodeLyrics(body,modern) {
+  if(body?.code!==200)throw new Error('网易云未返回歌词');
+  const plainLyric=typeof body.lrc?.lyric==='string'?body.lrc.lyric:'';
+  const rawYrc=body.yrc?.lyric;
+  const yrc=typeof rawYrc==='string'?rawYrc:'';
+  const hasWords=modern&&validWordLyrics(yrc);
+  const instrumental=!!body.nolyric;
+  if(!hasWords&&!/\[\d+:\d+/.test(plainLyric)&&!instrumental&&!body.uncollected)throw new Error('网易云未返回可用歌词');
+  const noWords=rawYrc==null||(typeof rawYrc==='string'&&!rawYrc.trim());
+  return {lyric:hasWords?yrc:plainLyric,plainLyric,instrumental,translation:body.tlyric?.lyric||'',
+    checkedWordTiming:modern&&(hasWords||noWords)};
+}
+
+async function boundedLyricCall(request) {
+  let timer;
+  try {
+    return await Promise.race([request,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error('歌词请求超时')),4000);
+    })]);
+  } finally {clearTimeout(timer);}
+}
+
 // A valid song URL can point at a CDN that never delivers audio on this network.
 function checkAudio(url,redirects=0,deadline=Date.now()+4500) {
   return new Promise((resolve,reject)=>{
@@ -89,27 +129,48 @@ process.stdin.on('end', async () => {
       request.setTimeout(15000,()=>request.destroy(new Error('网易云请求超时')));
       request.end();
     });
-    const plainLyric=async id=>{
+    const lyricVersion=async (id,modern)=>{
+      const query=modern?{id,cp:false,tv:0,lv:0,rv:0,kv:0,yv:0,ytv:0,yrv:0}:{id,tv:-1,lv:-1,rv:-1,kv:-1,_nmclfl:1};
       try {
-        const body=await httpsGet('/api/song/lyric',{id:String(id),lv:'1',kv:'1',tv:'-1'});
-        return String(((body||{}).lrc||{}).lyric||'');
-      } catch(error) {return '';}
+        const body=await boundedLyricCall(httpsGet(modern?'/api/song/lyric/v1':'/api/song/lyric',query));
+        return decodeLyrics(body,modern);
+      } catch {
+        const body=await boundedLyricCall(call(modern?'lyric_new':'lyric',{id}));
+        return decodeLyrics(body,modern);
+      }
+    };
+    const getLyrics=async (id,compareLegacy=false)=>{
+      let result;
+      try {result=await lyricVersion(String(id),true);}
+      catch {return lyricVersion(String(id),false);}
+      if(compareLegacy&&result.lyric!==result.plainLyric) {
+        try {result.legacyLyric=(await lyricVersion(String(id),false)).plainLyric;}
+        catch { /* The new lyrics remain usable if comparison is unavailable. */ }
+      }
+      return result;
+    };
+    const trackLyrics=async (id,defer=false)=>{
+      if(!defer)try {
+        const {lyric,checkedWordTiming}=await getLyrics(id);
+        return {lyric,checkedWordTiming};
+      } catch { /* Audio and song details are still usable without lyrics. */ }
+      return {lyric:'',checkedWordTiming:false};
     };
     const plainTrack=async id=>{
-      const [streams,details,lyric]=await Promise.all([
+      const [streams,details,words]=await Promise.all([
         httpsGet('/api/song/enhance/player/url',{ids:'['+id+']',br:'320000'}),
-        httpsGet('/api/song/detail',{ids:'['+id+']'}),payload.deferLyrics?'':plainLyric(id)
+        httpsGet('/api/song/detail',{ids:'['+id+']'}),trackLyrics(id,payload.deferLyrics)
       ]);
       const stream=(streams.data||[])[0];
       if(!stream||!stream.url||stream.freeTrialInfo)throw new Error('该歌曲暂不能完整播放');
       const song=(details.songs||[])[0];
       if(!song)throw new Error('没有查到这首歌');
-      return {ok:true,id:String(id),title:song.name,artist:(song.artists||[]).map(x=>x.name).join(' / '),url:stream.url,lyric,duration:Number(song.duration||0)/1000};
+      return {ok:true,id:String(id),title:song.name,artist:(song.artists||[]).map(x=>x.name).join(' / '),url:stream.url,...words,duration:Number(song.duration||0)/1000};
     };
     const plainMeta=async id=>{
       const song=((await httpsGet('/api/song/detail',{ids:'['+id+']'})).songs||[])[0];
       if(!song)throw new Error('没有查到这首歌');
-      return {ok:true,id:String(song.id),title:song.name,artist:(song.artists||[]).map(x=>x.name).join(' / '),duration:Number(song.duration||0)/1000,lyric:await plainLyric(song.id)};
+      return {ok:true,id:String(song.id),title:song.name,artist:(song.artists||[]).map(x=>x.name).join(' / '),duration:Number(song.duration||0)/1000,...await trackLyrics(song.id,payload.deferLyrics)};
     };
     if(request.op==='selftest') return finish({ok:true,version:require('NeteaseCloudMusicApi/package.json').version});
     if(request.op==='networkcheck') {
@@ -136,10 +197,12 @@ process.stdin.on('end', async () => {
       return finish({ok:true,code:result.body.code,cookie:result.body.code===803?result.body.cookie:''});
     }
     if(request.op==='meta') {
-      const song=(await call('song_detail',{ids:String(payload.id)})).songs[0];
+      let details;
+      try {details=await call('song_detail',{ids:String(payload.id)});}
+      catch(error){if(!error.risk)throw error;return finish(await plainMeta(payload.id));}
+      const song=details.songs[0];
       if(!song)throw new Error('没有查到这首歌');
-      let lyric='';try {lyric=(await call('lyric',{id:String(song.id)})).lrc.lyric||'';}catch{}
-      return finish({ok:true,id:String(song.id),title:song.name,artist:(song.ar||song.artists||[]).map(x=>x.name).join(' / '),duration:Number(song.dt||0)/1000,lyric});
+      return finish({ok:true,id:String(song.id),title:song.name,artist:(song.ar||song.artists||[]).map(x=>x.name).join(' / '),duration:Number(song.dt||0)/1000,...await trackLyrics(song.id,payload.deferLyrics)});
     }
     const matchSong=async () => {
       const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
@@ -173,20 +236,9 @@ process.stdin.on('end', async () => {
       return finish({ok:true,genres:genres.join(' / '),tags:tags.join(' / ')});
     }
     if(request.op==='lyrics') {
-      if(/^\d{1,20}$/.test(String(payload.id||''))) {
-        const id=String(payload.id);
-        try {
-          const words=await call('lyric',{id});
-          return finish({ok:true,id,lyric:words.lrc?.lyric||'',instrumental:!!words.nolyric});
-        } catch(error) {
-          if(!error.risk)throw error;
-          return finish({ok:true,id,lyric:await plainLyric(id)});
-        }
-      }
-      const song=await matchSong();
-      if(!song)throw new Error('没有找到与当前版本匹配的歌词');
-      const words=await call('lyric',{id:String(song.id)});
-      return finish({ok:true,id:String(song.id),lyric:(words.lrc&&words.lrc.lyric)||'',translation:(words.tlyric&&words.tlyric.lyric)||'',instrumental:!!words.nolyric});
+      const id=/^\d{1,20}$/.test(String(payload.id||''))?String(payload.id):String((await matchSong())?.id||'');
+      if(!id)throw new Error('没有找到与当前版本匹配的歌词');
+      return finish({ok:true,id,...await getLyrics(id,payload.compareLegacy===true)});
     }
     if(!cookie) throw new Error('请先在设置中扫码连接网易云');
     const profile=async () => {
@@ -200,13 +252,12 @@ process.stdin.on('end', async () => {
       const [stream,details,words]=await Promise.all([
         call('song_url_v1',{id:String(id),level:'standard'}),
         call('song_detail',{ids:String(id)}),
-        payload.deferLyrics?null:call('lyric',{id:String(id)}).catch(()=>null)
+        trackLyrics(id,payload.deferLyrics)
       ]);
       const urlInfo=stream.data[0];
       if(!urlInfo || !urlInfo.url || urlInfo.freeTrialInfo)throw new Error('该歌曲暂不能完整播放');
       const song=details.songs[0];
-      const lyric=words?.lrc?.lyric||'';
-      return {ok:true,id:String(id),title:song.name,artist:(song.ar||song.artists||[]).map(x=>x.name).join(' / '),url:urlInfo.url,lyric};
+      return {ok:true,id:String(id),title:song.name,artist:(song.ar||song.artists||[]).map(x=>x.name).join(' / '),url:urlInfo.url,...words};
     };
     const track=async id => {
       try {return await trackEapi(id);}
@@ -310,7 +361,7 @@ process.stdin.on('end', async () => {
       catch(error){throw error.errors[0];}
       const song=songs.get(id);
       const result={ok:true,id,title:song.name,artist:(song.ar||song.artists||[]).map(x=>x.name).join(' / '),
-        url:audio.get(id),duration:Number(song.dt||song.duration||0)/1000,lyric:payload.deferLyrics?'':await plainLyric(id)};
+        url:audio.get(id),duration:Number(song.dt||song.duration||0)/1000,...await trackLyrics(id,payload.deferLyrics)};
       if(!reuse)result.candidates=candidates;
       return finish(result);
     }

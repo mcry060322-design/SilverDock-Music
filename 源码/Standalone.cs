@@ -50,6 +50,7 @@ namespace SilverDock {
             tray.ContextMenuStrip = new Forms.ContextMenuStrip();
             tray.ContextMenuStrip.Items.Add("音乐设置", null, delegate { ShowWidgetSettings(); });
             tray.ContextMenuStrip.Items.Add("恢复默认位置", null, delegate { musicWidget.Reset(); });
+            tray.ContextMenuStrip.Items.Add("检查更新", null, delegate { OpenUpdateCheck(); });
             tray.ContextMenuStrip.Items.Add("退出", null, delegate { ExitPlayer(); });
             tray.DoubleClick += delegate { ShowWidgetSettings(); };
             timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -65,6 +66,7 @@ namespace SilverDock {
             };
             timer.Start();
             if (firstLaunch) Dispatcher.BeginInvoke(new Action(ShowWidgetSettings));
+            StartUpdateChecks();
         }
 
         SolidColorBrush Brush(string color) { return (SolidColorBrush)new BrushConverter().ConvertFromString(color); }
@@ -92,6 +94,9 @@ namespace SilverDock {
             var import = new Button { Content = "为当前歌曲导入 LRC 歌词", Margin = new Thickness(0,8,0,0) };
             import.Click += delegate { ImportLyrics(); };
             root.Children.Add(import);
+            var update = new Button { Content = "检查更新 · v" + UpdateClient.Installed, Margin = new Thickness(0,8,0,0) };
+            update.Click += delegate { OpenUpdateCheck(); };
+            root.Children.Add(update);
             window.Content = new ScrollViewer { Content=root, VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
             window.Closed += delegate { widgetSettings=null; if (!WidgetClosing) { musicWidget.SetEditing(false); Save(); } };
             musicWidget.SetEditing(true);
@@ -99,6 +104,7 @@ namespace SilverDock {
         }
         void ExitPlayer() {
             WidgetClosing = true;
+            StopUpdateChecks();
             timer.Stop();
             StopDirectPlayer();
             StopLocalPlayer();

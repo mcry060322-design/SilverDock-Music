@@ -87,6 +87,12 @@ namespace SilverDock {
 
         public bool AutoLyrics {get;set;} public double LyricOffset {get;set;}
         public string MusicSource {get;set;}
+        public bool MusicOnlyVolume {get;set;}
+        double musicVolume = .7;
+        public double MusicVolume {
+            get {return musicVolume;}
+            set {musicVolume=Double.IsNaN(value)||Double.IsInfinity(value) ? .7 : Math.Max(0,Math.Min(1,value));}
+        }
         public string MusicTheme {get;set;}
         public bool AnimateMusicTheme {get;set;}
         public const double MinMusicMotion=.4, MaxMusicMotion=2.4;
@@ -96,7 +102,7 @@ namespace SilverDock {
         public bool AutoPlayLocal {get;set;}
         public bool ClientLyricsLink {get;set;}
         public string ClientLyricsExecutable {get;set;}
-        public DesktopWidgetConfig(){Music=new WidgetLayout();AutoLyrics=true;MusicSource="client";LocalFolder="";AutoPlayLocal=false;MusicTheme="auto";AnimateMusicTheme=true;MusicMotionStrength=1;MusicThemePreferences=new List<MusicThemePreference>();}
+        public DesktopWidgetConfig(){Music=new WidgetLayout();AutoLyrics=true;MusicSource="client";MusicOnlyVolume=true;LocalFolder="";AutoPlayLocal=false;MusicTheme="auto";AnimateMusicTheme=true;MusicMotionStrength=1;MusicThemePreferences=new List<MusicThemePreference>();}
         public void Normalize(){if(Music==null)Music=new WidgetLayout();if(MusicThemePreferences==null)MusicThemePreferences=new List<MusicThemePreference>();Music.Normalize();if(Double.IsNaN(LyricOffset)||Double.IsInfinity(LyricOffset))LyricOffset=0;LyricOffset=Math.Max(-10,Math.Min(10,LyricOffset));if(Double.IsNaN(MusicMotionStrength)||Double.IsInfinity(MusicMotionStrength))MusicMotionStrength=1;MusicMotionStrength=Math.Max(MinMusicMotion,Math.Min(MaxMusicMotion,MusicMotionStrength));}
     }
     public static class WidgetHttp {

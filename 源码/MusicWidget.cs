@@ -17,25 +17,6 @@ using System.Windows.Media;
 using Windows.Media.Control;
 
 namespace SilverDock {
-    public class LyricLine {public double Seconds;public string Text;}
-    public static class LrcParser {
-        public static List<LyricLine> Parse(string content) {
-            var lines=new List<LyricLine>();double offset=0;
-            var global=Regex.Match(content,@"\[offset:([+-]?\d+)\]",RegexOptions.IgnoreCase);
-            if(global.Success)offset=Double.Parse(global.Groups[1].Value,CultureInfo.InvariantCulture)/1000;
-            foreach(string line in content.Split('\n')) {
-                var tags=Regex.Matches(line,@"\[(\d{1,3}):(\d{2}(?:[\.:]\d{1,3})?)\]");
-                if(tags.Count==0)continue;
-                string text=Regex.Replace(line,@"\[[^\]]+\]","").Trim();
-                foreach(Match tag in tags) {
-                    string second=tag.Groups[2].Value.Replace(':','.');double seconds;
-                    if(!Double.TryParse(second,NumberStyles.Float,CultureInfo.InvariantCulture,out seconds))continue;
-                    lines.Add(new LyricLine {Seconds=Int32.Parse(tag.Groups[1].Value)*60+seconds+offset,Text=text});
-                }
-            }return lines.OrderBy(l=>l.Seconds).ToList();
-        }
-        public static int Index(List<LyricLine> lines,double seconds){int low=0,high=lines.Count-1,result=-1;while(low<=high){int middle=(low+high)/2;if(lines[middle].Seconds<=seconds){result=middle;low=middle+1;}else high=middle-1;}return result;}
-    }
     public partial class DockWindow {
         static readonly FontFamily MusicFontFamily=new FontFamily("KaiTi, SimSun, Microsoft YaHei UI");
         GlobalSystemMediaTransportControlsSessionManager mediaManager;
@@ -49,7 +30,9 @@ namespace SilverDock {
         string activeTrack="",trackName="",artistName="";
         DateTime nextProperties=DateTime.MinValue;
         DateTime nextLyricAttempt=DateTime.MinValue;
-        string lyricLoadingTrack="";
+        int lyricCacheGeneration=-1, lyricRequestGeneration=-1;
+        bool lyricCacheComplete, legacyLyricsLoaded;
+        string onlineLyricPath, legacyLyricPath;
         double lyricPosition;
         int shownLyricIndex=-1;
         bool lyricPlaying;
@@ -201,7 +184,7 @@ namespace SilverDock {
             SetTimeline(false,0,0,"当前网易云未开放进度接口。音乐设置 → 扫码连接网易云后，可调整进度并同步歌词。");
         }
         void WriteMusicState(){try{
-            string state="backend="+musicBackend+" skin="+(displayedMusicTheme==null?"":displayedMusicTheme.Key)+" previous="+previousButton.IsEnabled+" toggle="+playButton.IsEnabled+" next="+nextButton.IsEnabled+" canSeek="+canSeek+" duration="+seek.Maximum+" title="+trackName+" artist="+artistName+" lyricLines="+lyrics.Count+" lyricIndex="+shownLyricIndex+" position5s="+(5*Math.Floor(lyricPosition/5))+" playing="+lyricPlaying+" lyricVisible="+(!String.IsNullOrWhiteSpace(lyricCurrent.Text))+" lastCommand="+lastMusicCommand;
+            string state="backend="+musicBackend+" skin="+(displayedMusicTheme==null?"":displayedMusicTheme.Key)+" previous="+previousButton.IsEnabled+" toggle="+playButton.IsEnabled+" next="+nextButton.IsEnabled+" canSeek="+canSeek+" duration="+seek.Maximum+" title="+trackName+" artist="+artistName+" lyricLines="+lyrics.Count+" lyricTiming="+(shownLyricIndex>=0 && shownLyricIndex<lyrics.Count?(lyrics[shownLyricIndex].HasWordTiming?"word":"line"):"none")+" lyricIndex="+shownLyricIndex+" position5s="+(5*Math.Floor(lyricPosition/5))+" playing="+lyricPlaying+" lyricVisible="+(!String.IsNullOrWhiteSpace(lyricCurrent.Text))+" lastCommand="+lastMusicCommand;
             if(state==lastMusicState)return;lastMusicState=state;File.WriteAllText(Path.Combine(MusicPaths.Data,"music-control-state.txt"),state);
         }catch{}}
         void OpenNetEase(){try{if(config.Widgets.ClientLyricsLink&&ClientMusicLink.Launch(config.Widgets.ClientLyricsExecutable))return;System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe","shell:AppsFolder\\1F8B0F94.122165AE053F_j2p0p5q0044a6!CLOUDMUSIC"){UseShellExecute=true});}catch(Exception ex){MessageBox.Show("网易云暂时无法打开："+ex.Message,"SilverDock");}}
@@ -244,21 +227,87 @@ namespace SilverDock {
             lyricPosition=position;
             SampleLyricFlow(position);
         }
-        async void EnsureTrackLyrics(string key,string title,string artist,double duration){
-            if(lyrics.Count>0||key.Length==0||key==lyricLoadingTrack||DateTime.UtcNow<nextLyricAttempt)return;
-            string path=LyricCache(key);
-            if(File.Exists(path)){try{lyrics=LrcParser.Parse(File.ReadAllText(path));if(lyrics.Count>0)return;}catch{}}
+        bool LoadCachedLyrics(string path) {
+            try {
+                if(!File.Exists(path))return false;
+                var parsed=LrcParser.Parse(File.ReadAllText(path,Encoding.UTF8));
+                if(parsed.Count==0)return false;
+                lyrics=parsed;
+                return true;
+            }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+        }
+        static bool MatchesLegacyLyrics(List<LyricLine> cached,string content) {
+            if(String.IsNullOrWhiteSpace(content))return false;
+            var rows=LrcParser.Parse(content);
+            if(rows.Count!=cached.Count)return false;
+            for(int i=0;i<rows.Count;i++)
+                if(rows[i].Text!=cached[i].Text || Math.Abs(rows[i].Seconds-cached[i].Seconds)>.0005)return false;
+            return true;
+        }
+        static void SaveLyricFile(string path,string content) {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try {
+                File.WriteAllText(temporary,content,Encoding.UTF8);
+                if(File.Exists(path))File.Replace(temporary,path,null);
+                else File.Move(temporary,path);
+            }finally{if(File.Exists(temporary))File.Delete(temporary);}
+        }
+        async void EnsureTrackLyrics(string key,string title,string artist,double duration,string cacheKey=null,string id=null){
+            if(String.IsNullOrEmpty(key))return;
+            int generation=lyricGeneration;
+            if(lyricCacheGeneration!=generation) {
+                legacyLyricPath=LyricCache(cacheKey??key);
+                string trackPath=cacheKey==null?legacyLyricPath:LyricCache(key);
+                onlineLyricPath=Path.ChangeExtension(legacyLyricPath,".online.lrc");
+                lyricCacheGeneration=generation;
+                nextLyricAttempt=DateTime.MinValue;
+                legacyLyricsLoaded=false;
+                lyricCacheComplete=LoadCachedLyrics(Path.ChangeExtension(trackPath,".import.lrc"))
+                    || lyrics.Count>0 || (trackPath!=legacyLyricPath && LoadCachedLyrics(trackPath));
+                if(!lyricCacheComplete) {
+                    if(LoadCachedLyrics(onlineLyricPath))
+                        lyricCacheComplete=lyrics.Any(line=>line.HasWordTiming)
+                            || File.GetLastWriteTimeUtc(onlineLyricPath)>DateTime.UtcNow.AddDays(-7);
+                    else {
+                        legacyLyricsLoaded=LoadCachedLyrics(legacyLyricPath);
+                        lyricCacheComplete=legacyLyricsLoaded && lyrics.Any(line=>line.HasWordTiming);
+                    }
+                }
+            }
+            if(lyricCacheComplete||lyricRequestGeneration==generation||DateTime.UtcNow<nextLyricAttempt)return;
             if(!config.Widgets.AutoLyrics||String.IsNullOrWhiteSpace(title)||String.IsNullOrWhiteSpace(artist))return;
-            int generation=lyricGeneration;lyricLoadingTrack=key;nextLyricAttempt=DateTime.UtcNow.AddSeconds(45);
+            lyricRequestGeneration=generation;
+            nextLyricAttempt=DateTime.UtcNow.AddSeconds(45);
             try{
-                string id=key.StartsWith("direct:",StringComparison.Ordinal)?key.Substring(7):"";
-                var result=await MusicBridge.Call("lyrics",new{id=id,title=title,artist=artist,duration=duration});
+                if(id==null)id=key.StartsWith("direct:",StringComparison.Ordinal)?key.Substring(7):"";
+                var result=await MusicBridge.Call("lyrics",new{id=id,title=title,artist=artist,duration=duration,compareLegacy=legacyLyricsLoaded});
                 if(WidgetClosing||activeTrack!=key||generation!=lyricGeneration)return;
                 string content=WidgetHttp.Text(result,"lyric");var parsed=LrcParser.Parse(content);
-                if(parsed.Count>0){lyrics=parsed;Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllText(path,content,Encoding.UTF8);}
+                if(parsed.Count>0){
+                    bool timed=parsed.Any(line=>line.HasWordTiming);
+                    bool checkedTiming=result.ContainsKey("checkedWordTiming") && Object.Equals(result["checkedWordTiming"],true);
+                    if(legacyLyricsLoaded) {
+                        // Older releases stored automatic downloads and user imports at the same path.
+                        if(!timed || (!MatchesLegacyLyrics(lyrics,WidgetHttp.Text(result,"legacyLyric"))
+                            && !MatchesLegacyLyrics(lyrics,WidgetHttp.Text(result,"plainLyric")))) {
+                            lyricCacheComplete=timed?!String.IsNullOrWhiteSpace(WidgetHttp.Text(result,"legacyLyric")):checkedTiming;
+                            if(!timed && checkedTiming && MatchesLegacyLyrics(lyrics,content))
+                                SaveLyricFile(onlineLyricPath,content);
+                            return;
+                        }
+                    }
+                    lyrics=parsed;
+                    lyricCacheComplete=timed||checkedTiming;
+                    if(lyricCacheComplete)SaveLyricFile(onlineLyricPath,content);
+                    else if(!File.Exists(legacyLyricPath)){
+                        SaveLyricFile(legacyLyricPath,content);
+                        legacyLyricsLoaded=true;
+                    }
+                }
                 else if(result.ContainsKey("instrumental")&&(bool)result["instrumental"]){nextLyricAttempt=DateTime.UtcNow.AddHours(1);}
-            }catch{if(!WidgetClosing&&activeTrack==key&&generation==lyricGeneration)SetMusicStatus("歌词直连暂未成功，将自动重试；也可导入本地 LRC");}
-            finally{if(lyricLoadingTrack==key)lyricLoadingTrack="";}
+            }catch{if(!WidgetClosing&&activeTrack==key&&generation==lyricGeneration && lyrics.Count==0)SetMusicStatus("歌词暂时无法获取，将自动重试");}
+            finally{if(lyricRequestGeneration==generation)lyricRequestGeneration=-1;}
         }
         static string TimeText(double seconds){var t=TimeSpan.FromSeconds(Math.Max(0,seconds));return ((int)t.TotalMinutes).ToString("00")+":"+t.Seconds.ToString("00");}
         async void MediaCommand(string command){
@@ -276,13 +325,13 @@ namespace SilverDock {
         }
         string LyricCache(string key){using(var sha=SHA256.Create()){string name=BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-","");return Path.Combine(MusicPaths.Data,"Lyrics",name+".lrc");}}
         void ImportLyrics(){
-            var dialog=new Microsoft.Win32.OpenFileDialog {Title="导入当前歌曲的 LRC 歌词",Filter="LRC 歌词|*.lrc"};
+            var dialog=new Microsoft.Win32.OpenFileDialog {Title="导入当前歌曲的歌词",Filter="同步歌词|*.lrc;*.yrc"};
             if(dialog.ShowDialog(musicWidget)!=true)return;
             try {
                 string text=File.ReadAllText(dialog.FileName,Encoding.UTF8);var parsed=LrcParser.Parse(text);
                 if(parsed.Count==0){MessageBox.Show("这个文件没有可识别的时间标签，例如 [00:12.50]。","SilverDock");return;}
                 lyricGeneration++;lyrics=parsed;lyricCurrent.Text="";lyricNext.Text="";
-                if(activeTrack.Length>0){string path=LyricCache(activeTrack);Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllText(path,text,Encoding.UTF8);}
+                if(activeTrack.Length>0)SaveLyricFile(Path.ChangeExtension(LyricCache(activeTrack),".import.lrc"),text);
             }catch(Exception ex){MessageBox.Show("歌词无法读取："+ex.Message,"SilverDock");}
         }
     }

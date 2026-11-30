@@ -65,23 +65,22 @@ namespace SilverDock {
     }
     public partial class DockWindow {
         MusicOrbitVisual musicOrbit;
-        Action refreshMusicVolume;
 
         void BuildOrbitHeader(){
             var header=new Grid {Width=156,Height=73,HorizontalAlignment=HorizontalAlignment.Center};
             musicOrbit=new MusicOrbitVisual(Brushes.White) {CanSeek=true};header.Children.Add(musicOrbit);
-            musicLogoButton=MusicButton("展开或收起系统音量",delegate {
+            musicLogoButton=MusicButton("展开或收起音量调节",delegate {
                 musicOrbit.Expanded=!musicOrbit.Expanded;
                 UpdateMusicThemePicker();
-                if(refreshMusicVolume!=null)refreshMusicVolume();
+                RefreshOrbitVolume();
                 musicOrbit.InvalidateVisual();
             },46,46,23,false,false);
             musicLogoVisual=new MusicLogoVisual();musicLogoButton.Content=musicLogoVisual;musicLogoButton.VerticalAlignment=VerticalAlignment.Top;
             musicLogoButton.Margin=new Thickness(0,8,0,0);
-            SetMusicToolTip(musicLogoButton,"点击调节系统音量，右键可移动组件或调整皮肤");
             var menu=new ContextMenu {FontFamily=MusicFontFamily};
             var launch=new MenuItem {Header="打开网易云客户端"};
             launch.Click+=delegate{OpenNetEase();};menu.Items.Add(launch);
+            AddVolumeTargetMenu(menu);
             var songTheme=BuildSongThemeMenu();
             menu.Items.Add(songTheme);
             var themeSettings=new MenuItem {Header="音乐皮肤和律动设置"};
@@ -98,10 +97,8 @@ namespace SilverDock {
             AddMusicThemePicker();header.Children.Add(musicThemePicker);
             AddMusicElement(header,4);
 
-            musicOrbit.SeekRequested=delegate(double fraction){
-                double actual;bool muted;DesktopVolume.Access(fraction,out actual,out muted);
-                if(refreshMusicVolume!=null)refreshMusicVolume();
-            };
+            musicOrbit.SeekRequested=SetOrbitVolume;
+            musicOrbit.LostMouseCapture+=delegate {SaveMusicVolumeIfChanged();};
             var meter=new AudioRhythmMeter();
             var spectrum=new AudioSpectrum();
             var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(33)};

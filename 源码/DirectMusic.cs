@@ -154,7 +154,7 @@ namespace SilverDock {
         void OpenDirectMedia(Uri source,MediaPlayer primed=null,int generation=0,bool alreadyOpened=false,double resumeAt=0){
             CloseDirectMedia();
             var player=primed??new MediaPlayer();
-            player.Volume=.7;directPlayer=player;directStreaming=!source.IsFile;
+            player.Volume=config.Widgets.MusicVolume;directPlayer=player;directStreaming=!source.IsFile;
             lastDirectPosition=resumeAt;lastDirectAdvance=DateTime.UtcNow;
             Action begin=delegate{
                 if(directPlayer!=player||directStarted)return;
